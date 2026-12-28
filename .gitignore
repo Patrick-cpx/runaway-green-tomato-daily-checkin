@@ -1,0 +1,12 @@
+.venv/
+__pycache__/
+*.pyc
+.env
+.env.*
+!.env.example
+webapp/runtime/
+*.log
+node_modules/
+.pytest_cache/
+state/*.json
+state/last-success.json

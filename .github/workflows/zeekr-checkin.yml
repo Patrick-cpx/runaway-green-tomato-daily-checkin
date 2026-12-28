@@ -1,0 +1,65 @@
+name: 极氪每日任务
+
+# 三场唤醒，北京时间 07:30 / 12:00 / 19:30（cron 是 UTC，减 8 小时）
+# 每场先抽签决定跑不跑，抽中再随机等 15~1785 秒才发包；当天成功一次后其余场次静默退出。
+on:
+  schedule:
+    - cron: "30 23 * * *"  # 07:30 CST 早间候选
+    - cron: "0 4 * * *"    # 12:00 CST 午间候选
+    - cron: "30 11 * * *"  # 19:30 CST 晚间候选
+  workflow_dispatch:        # 网页上手动点一次，立即执行
+
+permissions:
+  contents: read
+
+concurrency:
+  group: zeekr-checkin
+  cancel-in-progress: false
+
+jobs:
+  checkin:
+    runs-on: ubuntu-latest
+    timeout-minutes: 50
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "20"
+
+      # 状态文件只记「今天成功过没有」，靠 cache 在多次运行之间传递。
+      # 每次用带 run_id 的新 key 保存，restore-keys 取回最近一条。
+      - name: 恢复当日状态
+        uses: actions/cache@v4
+        with:
+          path: state
+          key: zeekr-state-${{ github.run_id }}
+          restore-keys: |
+            zeekr-state-
+
+      - name: 判断场次
+        run: |
+          case "${{ github.event.schedule }}" in
+            "30 23 * * *") echo "SLOT_INDEX=1" >> "$GITHUB_ENV"; echo "ZEEKR_TAG=早间场" >> "$GITHUB_ENV" ;;
+            "0 4 * * *")   echo "SLOT_INDEX=2" >> "$GITHUB_ENV"; echo "ZEEKR_TAG=午间场" >> "$GITHUB_ENV" ;;
+            "30 11 * * *") echo "SLOT_INDEX=3" >> "$GITHUB_ENV"; echo "ZEEKR_TAG=晚间场" >> "$GITHUB_ENV" ;;
+            *)             echo "SLOT_INDEX=0" >> "$GITHUB_ENV"; echo "ZEEKR_TAG=手动触发" >> "$GITHUB_ENV" ;;
+          esac
+
+      - name: 执行签到
+        env:
+          ZEEKR_TOKEN: ${{ secrets.ZEEKR_TOKEN }}
+          # 两个推送通道，填哪个开哪个，可以同时开；都没填则只写日志
+          BARK_KEY: ${{ secrets.BARK_KEY }}
+          WXPUSHER_SPT: ${{ secrets.WXPUSHER_SPT }}
+          BARK_GROUP: 极氪
+          # 同一天同一账号的步数固定，多次唤醒不会报出互相矛盾的步数
+          ZEEKR_DAILYSTEPS: "1"
+          ZEEKR_STEPS: "15000-25000"
+          # 单场就把延迟入账的碎片/能量球轮询领完，不再需要单独的「补领」
+          ZEEKR_POLL: "1"
+        run: node run/slot.js
+
+      - name: 打印状态
+        if: always()
+        run: cat state/last-success.json 2>/dev/null || echo "本次没有写状态"

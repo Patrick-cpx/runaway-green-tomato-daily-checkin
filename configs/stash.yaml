@@ -1,0 +1,80 @@
+# ══════════════════════════════════════════════════════════════════════
+# 极氪签到 · Stash（存成 xxx.stoverride 当覆写用，或把各段并进配置）
+# 脚本地址：https://raw.githubusercontent.com/m20104600/zeekr-checkin/main/dist/zeekr.js   （Egern 用 zeekr.egern.js）
+# 国内更快的镜像：https://cdn.jsdelivr.net/gh/m20104600/zeekr-checkin@main/dist
+#
+# 两种拿 Token 的方式（任选）：
+#   A. 自动抓（推荐）：配好下面的抓取规则，开启 MITM（信任 CA）后打开极氪 App 点一下，
+#      Token 自动存进客户端（键名 zeekr_val），并弹一条通知（通知里带完整 Token，
+#      青龙那种抓不了的平台复制过去即可）。定时任务不用填 Token。
+#   B. 手动填：把参数里的 <把这里换成你的Bearer Token> 换成真 Token。
+#      ⚠️ 千万别把 Token 写进公开托管的脚本文件里（本仓库里只有占位符）。
+#
+# 场次安排（与服务器版 systemd 三场一致；默认「快跑 + 10 分钟后补领」）：
+#   00:01 全流程    00:10 只领取（补延迟入账的碎片/能量球）
+#   08:10 全流程    08:20 只领取
+#   21:30 全流程    21:40 只领取
+# 客户端超时能放宽的话，也可以只留 3 条 + POLL=1（脚本自己轮询到领完，约 3~5 分钟）。
+# ══════════════════════════════════════════════════════════════════════
+
+# 正则用单引号包起来：YAML 单引号内反斜杠不转义
+http:
+  # 开启 MITM 的域名（记得先装好 CA 证书）
+  mitm:
+    - api-gw-toc.zeekrlife.com
+  # 自动抓 Token（type: request：只读请求头，不改请求）
+  script:
+    - name: zeekr
+      match: '^https://api-gw-toc\.zeekrlife\.com/'
+      type: request
+      timeout: 10
+    # 窄版（开销更小；新版 App 不一定发这个请求）：match: '^https://api-gw-toc\.zeekrlife\.com/zeekrlife-app-user/v\d/user/info/query'
+    # 若上面不触发，换成响应阶段兜底（type: response）
+    # - name: zeekr
+    #   match: '^https://api-gw-toc\.zeekrlife\.com/'
+    #   type: response
+    #   timeout: 10
+    # 调试：临时改成下面这样，每条命中的请求都会弹通知
+    # - name: zeekr
+    #   match: '^https://api-gw-toc\.zeekrlife\.com/'
+    #   type: request
+    #   timeout: 10
+    #   argument: '{"ZEEKR_CAPDEBUG":"1"}'
+
+cron:
+  script:
+    - name: zeekr
+      cron: '1 0 * * *'
+      timeout: 60
+      argument: '{"ZEEKR_TOKEN":"<把这里换成你的Bearer Token>","ZEEKR_TAG":"凌晨场"}'
+    - name: zeekr
+      cron: '10 0 * * *'
+      timeout: 60
+      argument: '{"ZEEKR_MODE":"claim","ZEEKR_TAG":"凌晨场·补领"}'
+    - name: zeekr
+      cron: '10 8 * * *'
+      timeout: 60
+      argument: '{"ZEEKR_TOKEN":"<把这里换成你的Bearer Token>","ZEEKR_TAG":"早间场"}'
+    - name: zeekr
+      cron: '20 8 * * *'
+      timeout: 60
+      argument: '{"ZEEKR_MODE":"claim","ZEEKR_TAG":"早间场·补领"}'
+    - name: zeekr
+      cron: '30 21 * * *'
+      timeout: 60
+      argument: '{"ZEEKR_TOKEN":"<把这里换成你的Bearer Token>","ZEEKR_TAG":"晚间场"}'
+    - name: zeekr
+      cron: '40 21 * * *'
+      timeout: 60
+      argument: '{"ZEEKR_MODE":"claim","ZEEKR_TAG":"晚间场·补领"}'
+
+script-providers:
+  zeekr:
+    url: https://raw.githubusercontent.com/m20104600/zeekr-checkin/main/dist/zeekr.js
+    interval: 86400
+
+# 说明：
+# * cron 里的 name 必须与 script-providers 的键（zeekr）一致。
+# * argument 是 JSON 字符串；"ZEEKR_MODE=claim&ZEEKR_TAG=补领" 这种查询串也认。
+# * 定时任务需要 Stash 的 Network Extension（VPN）处于已连接状态。
+# * 想一次跑完：argument 里加 "ZEEKR_POLL":"1" 并把 timeout 提到 420。
