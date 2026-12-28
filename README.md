@@ -1,299 +1,147 @@
-# 极氪 App 自动签到 · 多客户端脚本
+# 暴走绿番茄每日打卡 · Runaway Green Tomato Daily Check-in
 
-**ZEEKR Check-in** is an unofficial, open-source project that automates daily check-ins, routine tasks, and reward collection in the ZEEKR app. Run the scripts on your phone with Quantumult X, Loon, Stash, Egern, or Surge, or on a server with Node.js or Qinglong. The Qinglong version supports multiple accounts and can send reward charts to Telegram.
+极氪 App 每日自动打卡：**签到 → 步数上报 → 阅读文章 → 每周点赞 → 复查领奖**，跑在 **GitHub Actions** 上。
+零服务器、零 root、零抓包、零常开设备。
 
-[MIT License](./LICENSE)
+An automated daily check-in for the ZEEKR app, running on GitHub Actions — no server, no root, no traffic capture.
 
-每天自动完成极氪 App 的 **签到 → 上报步数 → 做任务（阅读文章 / 每周点赞）→ 领取奖励（碎片 / 能量球 / 极值）**。
+> 本仓库是一条 **手机号 + 短信验证码换 Token → 云端定时执行 → 微信 / Bark 收结果** 的完整方案（下称 V3）。
+> 它不是某个上游仓库的镜像，而是把几份开源实现里最实用的部分揉到一起后、真机跑通的版本。
+> 各部分的出处见 [为什么是「揉合」的](#为什么是揉合的) 与 [来源与致谢](#来源与致谢)。
 
-一套逻辑，五个平台可用：**Quantumult X / Loon / Stash / Egern / 青龙**（同一份 `zeekr.js` 在 Surge、Node.js 上也能跑）。
-跑在手机上（代理客户端）或服务器上（青龙），**不需要手机常开**。
+---
 
-| 客户端 | 用哪个脚本 | 原始地址（raw） |
-|---|---|---|
-| Quantumult X / Loon / Stash / Surge / Node | `zeekr.js` | `https://raw.githubusercontent.com/m20104600/zeekr-checkin/main/dist/zeekr.js` |
-| Egern | `zeekr.egern.js` | `https://raw.githubusercontent.com/m20104600/zeekr-checkin/main/dist/zeekr.egern.js` |
-| 青龙 / 任意 Node.js ≥ 14 | `zeekr.qinglong.js` | `https://raw.githubusercontent.com/m20104600/zeekr-checkin/main/dist/zeekr.qinglong.js` |
+## 它解决什么问题
 
-> 国内访问 raw 慢/不稳的话，可换 jsDelivr 镜像：
-> `https://cdn.jsdelivr.net/gh/m20104600/zeekr-checkin@main/dist/zeekr.js`
-> 或者把文件下载后放自己的服务器/对象存储（客户端也支持本地文件）。
+| 不想做的事 | 本项目的做法 |
+| --- | --- |
+| 不想买云服务器 / 不想挂一台常开的机器 | 交给 GitHub Actions（公开仓库的 Actions 分钟数不计费） |
+| 不想 root、不想装 CA 证书、不想折腾抓包 | 用手机号 + 短信验证码直接换 Token，全程不碰代理 |
+| 不想每天手动点一遍 | 三个时段按概率触发 + 随机延迟，模拟真人作息 |
+| 不想不知道成没成 | 微信（WxPusher）或 Bark 推送，安卓 / iOS 都能收 |
+| 不想换手机就失效 | 逻辑和凭证都在云端，换机只需重跑一次登录（甚至什么都不用做） |
+
+---
+
+## 每日流程
+
+1. **一次性换 Token**：`run/login.js` 用手机号 + 短信验证码登录，拿到的 Token 签发平台是 `MINI`（微信小程序身份），实测有效期约 **364 天**。
+2. **存进 Secret**：把 Token 填进仓库的 `ZEEKR_TOKEN`，不写进任何文件、不写进代码。
+3. **三场定时触发**：北京时间 **07:30 / 12:00 / 19:30**（对应 cron `30 23` / `0 4` / `30 11`，UTC）。
+4. **过闸门**：每场先抽签（40% / 50% / 100%），命中后随机等 15~1785 秒，再检查当日锁——今天已经成功过就静默退出。
+5. **执行打卡**：`dist/zeekr.js` 完成签到、随机步数上报、阅读文章、每周点赞，并多轮复查把延迟入账的碎片 / 能量球 / 极值 / 七日奖励领干净。
+6. **推送结果**：成功、失败、未领净都会推一条；当天成功即落锁，失败或未领净不落锁，留给下一场重试。
 
 ---
 
 ## 特性
 
-- **零依赖纯 JS**：SHA1 签名、base64（步数 secret 要套 6 层，与解码后的手机请求字段一致）都是手写实现，
-  QX/Loon/Stash 这类没有 `crypto` / `Buffer` 的运行环境照样跑。
-- **签到 + 步数 + 任务 + 领取**全套：阅读文章、每周点赞（自动判断本周是否已完成、
-  只在需要时点一次）、能量球 / 极值 / 碎片领取。
-- **处理「奖励延迟入账」**：极氪的碎片/能量球是任务做完后 **1~3 分钟**才到账的。
-  默认「快跑 + 补领」：主任务跑完只领一轮，10 分钟后再跑一条只领取的任务收尾；
-  客户端超时够宽的话也可以开 `POLL=1` 让脚本自己轮询到领光。
-- **手机端自动抓 Token**：配一条抓取规则 + 开 MITM，打开极氪 App 点一下，
-  Token 自动存进客户端（键名 `zeekr_val`），之后定时任务不用填 Token。
-  抓取成功的通知里会附上**完整 Token 文本**，方便复制到青龙那种抓不了的平台。
-- **Token 清洗**：带单/双引号、前后空格、零宽字符、只粘裸 JWT（自动补 `Bearer `）都能用。
-- **通知只给结论**：不刷屏（`VERBOSE=1` 才输出逐轮明细）。
-- **青龙多账号**：`ZEEKR_TOKEN` 里换行分隔多个 Token，或 `ZEEKR_TOKEN_1/2/...`。
+- **拟人化调度**：三场概率 40% / 50% / 100%，每场附带随机延迟，晚间场兜底，避免固定时刻的机器人特征。
+- **当日锁**：`state/last-success.json` 记录最后一次成功日期，通过 Actions cache 在多次运行之间传递；成功一次后当天不再重复跑。
+- **步数随机**：默认每次在 15000~25000 之间取值，可配置。
+- **处理「奖励延迟入账」**：碎片 / 能量球是任务完成后延迟到账的，`ZEEKR_POLL=1` 会多轮复查（实测约 4 轮、3 分钟领净）。
+- **双推送通道**：WxPusher（微信公众号，安卓 + iOS 通用，推荐）/ Bark（iOS 原生）。
+- **凭证不落盘**：Token 只存在 GitHub Secret 里，`.env` 已被 `.gitignore` 忽略，仓库中不含任何账号凭证。
+- **登录不顶号**：走小程序身份，与手机 App 并存，不会把你 App 挤下线。
 
 ---
-
-## 抓取 Token 开关（Loon / QX / Surge）
-
-关闭抓取只停止新 Token 的捕获、存储写入及抓取/调试通知，**不删除已保存 Token，不影响已有签到定时**。需要更新 Token 时重新打开。首次抓取仍需 HTTPS 解密和受信任的 CA。
-
-- **Loon**：刷新/重新导入最新 `configs/loon.plugin`，在插件参数里切换「抓取 Token」（默认开启）；只控制请求/响应抓取规则，六条 cron 不绑定此开关。保存后重新加载配置，必要时重连 VPN。
-- **QX**：采用独立的「极氪Token抓取」重写资源，在重写资源列表开/关该资源。`configs/qx.conf` 已改为引用它，六条签到仍在 `task_local`。旧版的本地抓取行必须先移除或注释，**不能只关闭新资源、却保留旧抓取规则**。不要关闭所有重写或整个任务系统。
-- **Surge**：添加下面的独立抓取模块，成功后关闭**这个抓取模块**即可；模块不包含签到定时，保留已有签到任务。旧的同域名抓取脚本先停用，避免重复。无需假设 Surge 有与 Loon 相同的自定义开关界面。
-
-Loon 插件：
-```
-https://raw.githubusercontent.com/m20104600/zeekr-checkin/main/configs/loon.plugin
-```
-QX 独立重写资源（仅抓取）：
-```
-https://raw.githubusercontent.com/m20104600/zeekr-checkin/main/configs/qx-capture.conf
-```
-Surge 独立模块（仅抓取）：
-```
-https://raw.githubusercontent.com/m20104600/zeekr-checkin/main/configs/surge-capture.sgmodule
-```
-
-手动编辑配置时，共用脚本也支持 `ZEEKR_CAPTURE=false`；Loon/Surge 通过抓取脚本的 `argument` 传入，QX 通过抓取 URL 的 `#ZEEKR_CAPTURE=false` 传入。仅对抓取上下文生效。没有配置或占位符未展开时默认开启，不复用历史 `CAPON/CAPOFF` 残值。
 
 ## 快速开始
 
-### 1. 配客户端
+### 1. 换 Token（在任意一台装了 Node.js 的机器上跑一次）
 
-配置文件片段都在 [`configs/`](configs/) 里，照抄即可：
-
-| 客户端 | 配置文件 | 安装方式 |
-|---|---|---|
-| Quantumult X | [`configs/qx.conf`](configs/qx.conf) | 把 `[mitm]` / `[rewrite_local]` / `[task_local]` 三段并进你的 QX 配置 |
-| **Loon** | [`configs/loon.plugin`](configs/loon.plugin) | **Loon → 配置 → 插件 → 右上角 + → 粘贴上面的插件 URL**（必须是插件文件，首行要有 `#!name`，否则 Loon 加载不出来）。想并进自己的配置就用 [`configs/loon-snippet.conf`](configs/loon-snippet.conf) |
-| Stash | [`configs/stash.yaml`](configs/stash.yaml) | 存成 `xxx.stoverride` 当覆写，或把 `http` / `cron` / `script-providers` 段并进配置 |
-| **Egern** | [`configs/egern.yaml`](configs/egern.yaml) | **Egern → 模块 → 右上角 + → 粘贴上面的模块 URL**（是模块文件，带 `name`/`description` 元数据；不要整段贴到别处，YAML 里正则必须单引号） |
-| 青龙 | [`configs/qinglong.md`](configs/qinglong.md) | 一个仓库订阅自动添加六条独立任务，详见下方青龙教程 |
-
-**Loon 插件**（直接贴进 Loon 的插件页）：
-
-```
-https://raw.githubusercontent.com/m20104600/zeekr-checkin/main/configs/loon.plugin
+```bash
+node run/login.js key                                  # 自检：公钥 / RSA / 签名（不发短信）
+node run/login.js send --phone 13800138000             # 发验证码
+node run/login.js verify --phone 13800138000 --code 1234 --show-token
 ```
 
-**Egern 模块**（直接贴进 Egern 的模块页）：
+最后一步会打印 Token，并自动做一次身份自检（查一次用户信息）。**想顺手验证打卡效果**，加 `--run` 参数即可跑一次签到。
 
-```
-https://raw.githubusercontent.com/m20104600/zeekr-checkin/main/configs/egern.yaml
-```
+### 2. 建仓库并上传
 
-**QX / Stash** 用 `configs/qx.conf`、`configs/stash.yaml` 里的内容（地址已经填好，直接复制）。
+新建一个 **Public** 仓库（公开仓库的 Actions 不计分钟数），把仓库内容全部上传。
+注意 `.github` 是隐藏目录，别漏——没有它就没有定时任务。
 
-国内更快的镜像（jsDelivr，把 `raw.githubusercontent.com/m20104600/zeekr-checkin/main` 换成
-`cdn.jsdelivr.net/gh/m20104600/zeekr-checkin@main` 即可）。
+### 3. 配置 Secret
 
-### 2. 拿 Token
+仓库 → Settings → Secrets and variables → Actions → New repository secret：
 
-Token 的声明到期日不保证服务器始终接受，请勿公开凭据。
+| Name | 值 | 必填 |
+| --- | --- | --- |
+| `ZEEKR_TOKEN` | 上一步打印的 Token（含 `Bearer ` 前缀） | ✅ |
+| `WXPUSHER_SPT` | WxPusher 应用里 `SPT_` 开头的简单推送令牌 | 二选一 |
+| `BARK_KEY` | Bark App 里的设备 key | 二选一 |
 
-- **Egern**：刷新/重新导入最新模块，在模块设置 →「手动 Token（可选）」粘贴完整 Token；有效手填值优先，留空/占位符则用抓取存储。修改后断开重连 VPN。设置页不会被脚本自动回写。
-- **QX/Loon/Stash**：可手填 `ZEEKR_TOKEN`，也可继续开启 MITM、信任 CA 证书，并启用配置里的抓取规则；打开本人极氪 App 后自动保存 Token。
-- **青龙**：在「环境变量」中保存 `ZEEKR_TOKEN`；多账号用 `ZEEKR_TOKEN_1`、`ZEEKR_TOKEN_2`。青龙不会从手机自动抓取，完整步骤见下面的订阅教程。
+### 4. 手动跑一次验收
 
-**手机脚本每次只执行首个账号**；手填 Token 优先于抓取存储的 Token，不是新增第二个同时运行的账号。青龙支持多账号。不要在手机的同一个输入框粘贴多个 Token。
-
-Egern「抓取 Token」开启时才抓取、存储和通知；关闭时连调试通知也关闭。抓取值保存在客户端存储，不会自动回填模块设置；点抓取通知可复制到青龙。改模块参数后断开重连 VPN。
-
-### 3. 定时
-
-推荐「三场 × 2 条」（与服务器版 systemd 三场一致，00:01 / 08:10 / 21:30 各一场，
-10 分钟后再补一条只领取）：
-
-```
-00:01 全流程    00:10 只领取（补延迟入账的奖励）
-08:10 全流程    08:20 只领取
-21:30 全流程    21:40 只领取
-```
-
-超时能放宽的客户端（Loon 600s / Stash 420s / Egern 600s / 青龙 420s+）可以只用
-3 条 cron + `POLL=1`，脚本自己轮询到领完（单次约 3~5 分钟）。
-**QX 的脚本执行上限约 30 秒且不可配置，别用 `POLL=1`。**
+Actions → `极氪每日任务` → Run workflow。
+日志里出现 `📲 微信推送成功`（或 Bark 成功）、且手机收到推送，就算通了。之后不用再管。
 
 ---
-
-## 青龙：一个仓库订阅，自动添加六条定时任务
-
-新手请用 **「订阅管理」添加仓库**，不要把 JS 下载地址粘到「定时任务」的命令里。一次订阅会导入六个独立脚本，每条任务都能单独改时间、启用或禁用。完整步骤与排错见 [青龙详细说明](configs/qinglong.md)。
-
-### 1. 准备 Token 和时区
-
-- 青龙运行环境建议 **Node.js 18+**；六个脚本自包含，**不需要安装 npm 依赖**。
-- 面板/容器时区设为 **`Asia/Shanghai`（UTC+8，北京时间）**。下方时间均按此时区；只改浏览器或电脑时区不等于改了青龙调度时区。
-- 从本人极氪 App 抓取请求头 `Authorization`，并妥善保存 Token。
-- 青龙 → **环境变量 → 新建变量**：名称填 `ZEEKR_TOKEN`，值填**自己的完整 Bearer Token**（包含 `Bearer ` 前缀），保存并启用。不要把 `ZEEKR_TOKEN=` 一起填进值，也不要添加引号。多账号可分别添加 `ZEEKR_TOKEN_1`、`ZEEKR_TOKEN_2`，每个值各放一个完整 Token；不要与无后缀变量重复配置同一账号。
-
-### 2. 创建仓库订阅（只创建一次）
-
-进入 **订阅管理 → 创建订阅**，逐项填写：
-
-| 字段 | 填写内容 |
-|---|---|
-| 名称 | 极氪签到 |
-| 类型 | 公开仓库 |
-| 链接 | `https://github.com/m20104600/zeekr-checkin.git` |
-| 分支 | `main` |
-| 白名单 | `zeekr_.*\.js$` |
-| 黑名单 | 留空 |
-| 依赖文件 | 留空（六个入口均为自包含脚本） |
-| 文件后缀（若显示） | `js` |
-| 自动添加任务 | 开启 |
-| 自动删除任务 | 建议关闭，避免误删 |
-
-白名单是**普通正则表达式**，直接填 `zeekr_.*\.js$`，不加引号，也不加 `/…/`。仓库链接只填仓库地址，不填某个 JS 的 raw 地址。
-
-### 3. 保存后，运行一次订阅
-
-1. 保存订阅，在「订阅管理」对这条订阅点 **运行一次**（部分版本显示「运行」）。
-2. 等待拉库和导入完成，查看订阅日志是否下载成功并添加任务。
-3. 打开 **定时任务**，搜索 **极氪**，确认出现下表六条任务。
-
-**导入定时任务不会直接执行签到或领取。** 任务启用后，会按各自时间执行；手动运行主任务则会实际签到、做任务和领取。
-
-### 4. 核对六条任务，按需修改时间
-
-| 任务名称 | 默认时间（UTC+8） | 定时规则 | 独立脚本 |
-|---|---|---|---|
-| 极氪签到·凌晨场 | 00:01 | `1 0 * * *` | `qinglong/zeekr_0001_all.js` |
-| 极氪签到·凌晨补领 | 00:10 | `10 0 * * *` | `qinglong/zeekr_0010_claim.js` |
-| 极氪签到·早间场 | 08:10 | `10 8 * * *` | `qinglong/zeekr_0810_all.js` |
-| 极氪签到·早间补领 | 08:20 | `20 8 * * *` | `qinglong/zeekr_0820_claim.js` |
-| 极氪签到·晚间场 | 21:30 | `30 21 * * *` | `qinglong/zeekr_2130_all.js` |
-| 极氪签到·晚间补领 | 21:40 | `40 21 * * *` | `qinglong/zeekr_2140_claim.js` |
-
-三条主任务固定为 `all`（完整流程），三条补领固定为 `claim`（仅领取）。场次标签分别固定为凌晨场/早间场/晚间场，补领标签带「·补领」；**无需设置全局 `MODE` / `TAG`**，也不要用它们切换这六条任务。
-
-在「定时任务」找到某一条 → **编辑 → 定时规则 → 保存**，即可单独调整；例如将早间主任务改为 08:30，填 `30 8 * * *`，再独立调整早间补领的时间。任务命令由青龙自动生成，为 `task` 加本地脚本路径；**保留生成的路径，不要照抄别人的目录前缀，也不要替换成网页 URL**。
-
-## 青龙昵称
-
-临时单账号执行可在单次进程中设置 `ZEEKR_SINGLE_VARIABLE=ZEEKR_TOKEN_2`（值是变量名，不是 Token），例如 `ZEEKR_SINGLE_VARIABLE=ZEEKR_TOKEN_2 node /实际路径/zeekr.qinglong.js`。仅接受 `ZEEKR_TOKEN` 或 `ZEEKR_TOKEN_<数字>`，目标必须存在、非空且仅有一个 Token（不能含换行或 `&`）；无效时直接退出，不执行其他账号。未设置时保持多账号行为。不要将此变量设为全局持久变量，否则定时任务也会只运行该账号。单账号模式统一为 `all`、场次「同步后签到」；昵称、通知和个人记录上报保留。详见 [青龙说明](configs/qinglong.md)。
-
-凭据支持 `ZEEKR_TOKEN` 换行分隔，或 `ZEEKR_TOKEN_1/2/...`；兼容 `ZEEKR_VAL` JSON。
-
-昵称优先级：`ZEEKR_NICKNAME_n` → `ZEEKR_NICKNAMES` JSON 数组条目（例如 `["主账号","家人"]`）→ JWT `accountInfoDTO.nickname` → `userName`。没有昵称就只显示 ID。
-
-带后缀的凭据按原后缀匹配昵称；未带后缀的一组按运行顺序匹配。通知形如 `【账号 1/2 · 完整账号ID 主账号】`；昵称过滤换行和控制字符，最多 40 字符。
-
 
 ## 参数
 
-写在客户端的 argument / `#` 参数 / env 里，或者本地脚本顶部的 `ZEEKR_DEFAULT_CONFIG`。
-**前缀 `ZEEKR_` 可有可无，大小写不敏感**（`TOKEN`、`zeeKr_token`、`ZEEKR_TOKEN` 都认）。
-
-| 参数 | 默认 | 说明 |
-|---|---|---|
-| `TOKEN` | — | Bearer Token；不填则用抓取存的（青龙必须填/复制）。**Egern 有效手填值优先，留空则用抓取存储** |
-| `MODE` | `all` | `all`=签到+步数+任务+领取；`sign`=只签到做任务；`claim`=只领取 |
-| `TAG` | — | 场次标签，只影响通知标题，如 `凌晨场` |
-| `STEPS` | 随机 15000~25000 | 可填 `15000-25000` 范围、固定整数；`off` 跳过。同次运行补报沿用首次抽样。已有显式步数配置不会被覆盖。 |
-| `POLL` | `0` | `1` = 领取阶段长时间复查轮询（客户端 timeout 需 ≥ 420s） |
-| `WALKTHRESHOLD` | `0` | 默认不积攒，待领能量球直接领取。设置为 `2000` 等正整数可开启按门槛积攒；`0` / `off` 关闭。开启时任务已完成或状态不明会保留能量；非法值为避免误领取回退 2000。能量球跨天有效期和跨天领取计入任务尚未验证。 |
-| `WAITS` | `45,60,75` | `POLL=1` 时的复查间隔（秒） |
-| `SETTLE` | `180` | 距最后一次成功领取至少观察多少秒（`POLL=1`） |
-| `MAX` | `600` | 领取阶段总上限（秒，`POLL=1`） |
-| `APPVER` | 查 iTunes | 指定 App 版本号，跳过 iTunes 查询 |
-| `LIKE` | `0` | `1` = 强制点一次赞（排查用） |
-| `NOTIFY` | `1` | `0` = 不发通知 |
-| `CAPSHOW` | `1` | 抓到 Token 时通知里显示完整 Token（复制到青龙用）；`0` 只显示账号/有效期 |
-| `VERBOSE` | `0` | `1` = 输出逐轮明细 |
-
-示例：
-
-```
-QX   : script-path=.../zeekr.js#TOKEN=Bearer eyJ...&TAG=凌晨场
-Loon : argument="TOKEN=Bearer eyJ...,TAG=凌晨场"
-Stash: argument: '{"ZEEKR_TOKEN":"Bearer eyJ...","ZEEKR_TAG":"凌晨场"}'
-Egern: env: { ZEEKR_TOKEN: "Bearer eyJ...", ZEEKR_TAG: "凌晨场" }
-青龙 : 环境变量 ZEEKR_TOKEN；六个订阅入口自带模式/标签，无需全局 MODE/TAG
-```
+| 变量 | 默认 | 说明 |
+| --- | --- | --- |
+| `ZEEKR_TOKEN` | — | 必填，小程序身份 Token |
+| `WXPUSHER_SPT` | — | WxPusher 简单推送令牌，与 Bark 二选一 |
+| `BARK_KEY` / `BARK_SERVER` / `BARK_GROUP` | — / `https://api.day.app` / — | Bark 通道 |
+| `ZEEKR_STEPS` | `15000-25000` | 上报步数区间 |
+| `ZEEKR_DAILYSTEPS` | `1` | 是否上报步数 |
+| `ZEEKR_POLL` | `1` | 是否多轮复查领奖 |
+| `ZEEKR_TAG` | 由场次决定 | 推送标题后缀（早间场 / 午间场 / 晚间场 / 手动触发） |
+| `SLOT_INDEX` | 由 cron 决定 | 1/2/3 对应三场，0 或空表示立即执行 |
+| `SLOT_CHANCE` | `0.4,0.5,1` | 三场各自的中签概率 |
+| `MIN_DELAY` / `MAX_DELAY` | `15` / `1785` | 中签后的随机延迟区间（秒） |
+| `FORCE` | — | 置 1 绕过当日锁 |
+| `DRY` | — | 置 1 只打印闸门决策，不执行 |
 
 ---
 
-## 目录结构
+## 为什么是「揉合」的
 
-```
-├── dist/                  ★成品脚本（客户端引用这三个）
-│   ├── zeekr.js           QX / Loon / Stash / Surge / Node
-│   ├── zeekr.egern.js     Egern（ES Module + ctx API）
-│   └── zeekr.qinglong.js  青龙（多账号 + sendNotify + 无 fetch 时 https 兜底）
-├── qinglong/              六个自包含订阅入口（面板自动生成可编辑任务）
-├── configs/               各客户端配置（qx.conf / loon.plugin / loon-snippet.conf / stash.yaml / egern.yaml / qinglong.md）
-├── parts/core.js          核心逻辑（运行时无关）
-├── tpl/{classic,egern,qinglong}.js   三个模板，含 /*__CORE__*/ 占位
-├── build.py               把 core 内联进模板 → dist/，并做 node --check
-├── gen_configs.py         生成 configs/
-└── tests/                 4 套自动化测试
-```
+这条流水线没有一行是从零发明的，三份开源实现的取舍很清楚：
 
-自行改逻辑：改 `parts/core.js`（或 `tpl/*`）后
+| 模块 | 出处 |
+| --- | --- |
+| Bark 推送、GitHub Actions 定时、早中晚三场拟人化时段的思路 | [zfnu/zeekr-daily-checkin](https://github.com/zfnu/zeekr-daily-checkin) |
+| 手机号 + 短信验证码登录换 Token、`MINI` 小程序身份、RSA 加密手机号与请求签名、WxPusher 微信推送 | [yixunwl/zeekr-checkin-panel](https://github.com/yixunwl/zeekr-checkin-panel) |
+| 签到 / 步数 / 阅读 / 每周点赞 / 奖励领取的底层实现与多客户端 SDK | [m20104600/zeekr-checkin](https://github.com/m20104600/zeekr-checkin) |
+| 本项目新增 | Node 侧通知队列（Bark + WxPusher 双通道）、时段闸门 `run/slot.js`、登录工具 `run/login.js`、当日锁与 Actions 工作流、`MINI` 身份自动跟随 |
 
-```bash
-python3 build.py        # 重新生成 dist/ + 语法检查
-python3 gen_configs.py  # 重新生成 configs/（一般不用动）
-```
-
-签名密钥在源码里是 `__ZEEKR_SECRET__` 占位符，构建时自动填入；来源优先级：
-`ZEEKR_SECRET_SRC` 环境变量 → 本机 node 版脚本 → **已有的 `dist/zeekr.js`**
-（所以直接克隆本仓库也能构建）。
+三者的差别简单说：zfnu 版证明了「云端 + 推送 + 拟人化」这条路可行，但 Token 要自己抓、Actions 里状态文件不落地；yixunwl 面板版解决了「不抓包也能拿 Token」，代价是必须有一台常开的机器跑 Flask。本项目把**前者的运行方式**和**后者的登录方式**拼起来，去掉了两者各自的硬伤。
 
 ---
 
-## 测试
+## 来源与致谢
 
-默认只运行离线检查，不使用真实账号、不签到/上报/领取：
+- [**zfnu/zeekr-daily-checkin**](https://github.com/zfnu/zeekr-daily-checkin) — 感谢作者 **zfnu**。本项目沿用了它「Bark 推送 + GitHub Actions + 早中晚三场随机时段」的整体设计，闸门的概率与延迟思路也来自这里。
+- [**yixunwl/zeekr-checkin-panel**](https://github.com/yixunwl/zeekr-checkin-panel) — 感谢作者 **yixunwl**。本项目沿用了它的手机号 + 短信验证码登录流程、`MINI` 小程序身份所需的请求头、RSA 加密手机号与 `x_ca_sign` 签名方式，以及 WxPusher 推送接口。
+- [**m20104600/zeekr-checkin**](https://github.com/m20104600/zeekr-checkin) — 感谢作者 **m20104600**。签到、步数、任务、领取这些业务逻辑以及多客户端 Mock SDK 都是它的实现，本项目在其基础上加了 Node 通知与时段闸门。
 
-```bash
-node tests/unit.js
-node tests/web-platform.js
-node --test tests/account-nickname.js tests/qinglong-subscription.test.cjs
-python3 tests/configs-check.py  # 需 PyYAML
-```
-
-青龙订阅回归使用固定版本官方解析/导入逻辑及内存测试 API，覆盖自动六任务、模式隔离、不重复创建与保留自定义定时。不是所有面板版本的实网验收。
-`tests/e2e*`、`tests/verify-remote.js` 会真实请求极氪接口，可能签到、上报、点赞或领取；只有账号本人明确允许时才能运行，不属于默认验证。
+如果原作者不希望自己的实现被这样复用，请开 issue，我会立刻调整或下线相关内容。
 
 ---
 
-## 常见问题
+## 其他运行方式（保留但非主线）
 
-| 现象 | 处理 |
-|---|---|
-| `❌ 查询可领取奖品失败: 登录已失效` | 可能是过期、撤销或签发平台不匹配；先更新脚本并核对平台，再获取自己的新 Token，不要仅凭到期时间判断有效性 |
-| `❌ JWT 里没有设备 ID` | Token 复制不完整（应是 `Bearer eyJ...` 三段） |
-| 抓不到 Token | MITM 没开 / CA 没信任 / 域名不在 MITM 列表；QX 需 `[rewrite_local]` + `[mitm]` 配套。仍抓不到就把正则放宽为整域名（片段里有注释写法） |
-| 客户端提示脚本超时 | 用默认 `MODE=all`（约 10~25 秒），别用 `POLL=1`；QX 建议拆成 `sign` + `claim` 两条 |
-| App 里还留着没领的碎片 | 手动跑一次 `MODE=claim`；或改 `POLL=1` 并放宽 timeout |
-| 一直是 `⏳ 减碳2000g` | 正常。这项要靠当天真开车/充电产生减碳，脚本只能「达标就领」 |
-| Loon 插件「加载不出来」 | 用 [`configs/loon.plugin`](configs/loon.plugin)：Loon 只在文件首行是 `#!name` 时才当作插件；只含 `[Script]` 的片段不会被识别 |
-| Egern 报「发生错误，位于第 N 行」 | 用模块方式加载 [`configs/egern.yaml`](configs/egern.yaml)（Egern → 模块 → +）。原因：模块文件需要元数据字段，且 YAML 里 `\d` 必须写在单引号里，双引号内是非法转义 |
-| 抓取规则配了却抓不到 Token | 早期版本的 `configs/*` 正则被多转义一层（`\.` 错写成 `\\.`），匹配不上真实 URL —— 已修。用最新 `configs/`，`tests/configs-check.py` 现在会验证每条正则真的能匹配目标 URL |
-| 抓取开了 MITM 还是抓不到 Token（推荐排查顺序） | ① **确认 MITM 生效**：MITM/HTTPS 解密已开启 + CA 证书已安装并在 iOS「证书信任设置」里信任（这步最常漏）+ `api-gw-toc.zeekrlife.com` 在 MITM 列表里；② **打开调试开关**（Egern 模块里的「抓取调试」/ QX 的 `#CAPDEBUG=1` / Loon 的 `argument="CAPDEBUG=1"` / Stash 的 `ZEEKR_CAPDEBUG`），再打开极氪 App：<br>没任何通知 = 规则没命中或 MITM 没生效；<br>通知写「没有 Authorization ✗」= 命中了但那条请求不带 token（多点几个页面再试）；<br>通知写「带 Authorization ✓」+「已存入 ✓」= 抓到了；若写「⚠️ 存储写入失败」请把该情况反馈<br>③ 请求阶段不触发就改用**响应阶段兜底**（配置里已备好注释行，参考脚本 wf021325/qx 用的就是响应阶段） |
-| 定时任务报「缺少 Token」但手机已经抓到 | 用 Egern 的「极氪Token自检（手动跑一次）」脚本确认能否读到存储；若仍报缺 Token，刷新/重新导入配置；Egern 可在新模块的「手动 Token（可选）」填入完整凭据，修改后重连 VPN |
-| 通知里一大串乱码/长文本 | 是抓取到的 Token（给青龙复制的）。不想显示设 `CAPSHOW=0` |
+仓库里仍保留上游的多客户端产物，需要时可以照旧用：
+
+- `dist/zeekr.js` — Quantumult X / Loon / Stash / Surge / Node.js
+- `dist/zeekr.egern.js` — Egern
+- `dist/zeekr.qinglong.js` 与 `qinglong/` — 青龙多账号
+- `configs/` — 各客户端配置与 Token 抓取规则
+- `README.upstream.md` — 上游原版说明，留档备查
+
+本项目的默认路径只有一条：**GitHub Actions + `dist/zeekr.js`**。
 
 ---
 
-## 说明与免责
+## 免责声明
 
-- 脚本只使用你自己的 `Authorization` Token，**签到脚本不保存账号密码、不执行短信登录**。
-- 源码里内嵌的 `SECRET` 是极氪 H5 前端的**固定签名 key**（公开前端里就有，非账号凭证），
-  用于生成 `x_ca_sign` 请求头。
-- 本项目采用 [MIT 许可证](./LICENSE)。第三方材料保留各自的许可证。请仅使用本人或已获授权的账号；上游接口或页面调整可能导致脚本失效，请自行评估使用风险。
-- 本仓库此前用于存放签到记录存档，现已改为多客户端脚本；旧存档已转入私有仓库。
+仅供个人学习与自动化研究使用。使用本仓库即表示你自行承担账号、服务条款与数据方面的全部风险；请勿用于商业用途或大规模滥用。Token 等同于账号凭证，请勿提交到任何公开位置。
 
----
+## License
 
-## Star History
-
-[![Star History Chart](https://api.star-history.com/chart?repos=m20104600%2Fzeekr-checkin&type=date&legend=top-left)](https://www.star-history.com/?repos=m20104600%2Fzeekr-checkin&type=date&legend=top-left)
+[MIT](./LICENSE)，沿用上游许可。
